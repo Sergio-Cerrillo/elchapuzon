@@ -7,7 +7,11 @@ create table if not exists public.podcasts (
   duration text not null,
   published_at date not null default current_date,
   thumbnail_url text,
-  listen_url text not null,
+  overcast_url text,
+  apple_podcast_url text,
+  spotify_url text,
+  amazon_music_url text,
+  youtube_url text,
   description text not null,
   is_published boolean not null default true,
   sort_order integer not null default 0,
@@ -52,7 +56,21 @@ using (true)
 with check (true);
 
 insert into public.podcasts
-  (title, guest, duration, published_at, thumbnail_url, listen_url, description, is_published, sort_order)
+  (
+    title,
+    guest,
+    duration,
+    published_at,
+    thumbnail_url,
+    overcast_url,
+    apple_podcast_url,
+    spotify_url,
+    amazon_music_url,
+    youtube_url,
+    description,
+    is_published,
+    sort_order
+  )
 values
   (
     'El arte de pensar despacio',
@@ -60,6 +78,10 @@ values
     '1 h 42 min',
     '2026-03-12',
     '/images/episode-1.png',
+    '#',
+    '#',
+    '#',
+    '#',
     '#',
     'Una conversación sobre atención, profundidad y la posibilidad de recuperar un ritmo más humano para pensar.',
     true,
@@ -72,6 +94,10 @@ values
     '2026-02-26',
     '/images/episode-2.png',
     '#',
+    '#',
+    '#',
+    '#',
+    '#',
     'Una mirada pausada a la velocidad contemporánea, sus promesas y todo lo que deja fuera.',
     true,
     20
@@ -82,6 +108,10 @@ values
     '1 h 28 min',
     '2026-02-12',
     '/images/episode-3.png',
+    '#',
+    '#',
+    '#',
+    '#',
     '#',
     'Un episodio sobre preguntas fértiles, caminos laterales y formas de seguir aprendiendo.',
     true,

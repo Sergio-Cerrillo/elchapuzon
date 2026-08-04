@@ -1,7 +1,7 @@
 'use client'
 
 import Image from 'next/image'
-import { Play } from 'lucide-react'
+import { Headphones, Music2, PlaySquare, PodcastIcon, Radio } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Reveal } from '@/components/reveal'
 import {
@@ -10,6 +10,14 @@ import {
   getPublishedPodcasts,
   type Podcast,
 } from '@/lib/podcasts'
+
+const platformLinks = [
+  { key: 'overcast', label: 'Overcast', icon: Radio },
+  { key: 'apple', label: 'Apple Podcast', icon: PodcastIcon },
+  { key: 'spotify', label: 'Spotify', icon: Music2 },
+  { key: 'amazon', label: 'Amazon Music', icon: Headphones },
+  { key: 'youtube', label: 'YouTube', icon: PlaySquare },
+] as const
 
 function EpisodeImage({ episode }: { episode: Podcast }) {
   const image = episode.image || '/placeholder.svg'
@@ -56,16 +64,31 @@ function EpisodeCard({ episode }: { episode: Podcast }) {
         <p className="line-clamp-3 leading-relaxed text-muted-foreground text-pretty">
           {episode.description}
         </p>
-        <div className="mt-auto pt-4">
-          <a
-            href={episode.url || '#'}
-            target={episode.url && episode.url !== '#' ? '_blank' : undefined}
-            rel={episode.url && episode.url !== '#' ? 'noreferrer' : undefined}
-            className="inline-flex items-center gap-2 rounded-full bg-primary px-5 py-2.5 text-sm font-medium text-primary-foreground transition-colors hover:bg-accent"
-          >
-            <Play className="size-4" aria-hidden="true" />
-            Escuchar
-          </a>
+        <div className="mt-auto grid grid-cols-2 gap-2 pt-4">
+          {platformLinks.map((platform) => {
+            const Icon = platform.icon
+            const href = episode.links[platform.key]
+            const isActive = Boolean(href && href !== '#')
+
+            if (!isActive) {
+              return null
+            }
+
+            return (
+              <a
+                key={platform.key}
+                href={href}
+                target="_blank"
+                rel="noreferrer"
+                className={`inline-flex items-center justify-center gap-2 rounded-full border border-primary/15 px-3 py-2 text-xs font-medium text-primary transition-colors hover:border-primary hover:bg-primary hover:text-primary-foreground ${
+                  platform.key === 'youtube' ? 'col-span-2' : ''
+                }`}
+              >
+                <Icon className="size-3.5" aria-hidden="true" />
+                {platform.label}
+              </a>
+            )
+          })}
         </div>
       </div>
     </article>

@@ -6,7 +6,14 @@ import { useRouter } from 'next/navigation'
 import { motion, useReducedMotion } from 'framer-motion'
 import { ArrowLeft, Edit3, Eye, EyeOff, ImagePlus, LogOut, Plus, Save, Trash2 } from 'lucide-react'
 import { BrandLogo } from '@/components/brand-logo'
-import { PODCASTS_STORAGE_KEY, defaultPodcasts, type Podcast } from '@/lib/podcasts'
+import {
+  PODCASTS_STORAGE_KEY,
+  defaultPodcasts,
+  emptyPodcastLinks,
+  normalizePodcast,
+  type Podcast,
+  type PodcastLinks,
+} from '@/lib/podcasts'
 
 type PodcastForm = Omit<Podcast, 'id'>
 
@@ -16,13 +23,57 @@ const emptyForm: PodcastForm = {
   duration: '',
   date: '',
   image: '',
-  url: '',
+  links: emptyPodcastLinks,
   description: '',
   published: true,
 }
 
+const MAX_THUMBNAIL_SOURCE_SIZE = 8 * 1024 * 1024
+const MAX_THUMBNAIL_DIMENSION = 1200
+const THUMBNAIL_QUALITY = 0.78
+
 function createId() {
   return `podcast-${Date.now()}`
+}
+
+function loadImage(file: File) {
+  return new Promise<HTMLImageElement>((resolve, reject) => {
+    const image = new window.Image()
+    const url = URL.createObjectURL(file)
+
+    image.onload = () => {
+      URL.revokeObjectURL(url)
+      resolve(image)
+    }
+    image.onerror = () => {
+      URL.revokeObjectURL(url)
+      reject(new Error('No se pudo leer la imagen.'))
+    }
+    image.src = url
+  })
+}
+
+async function resizeThumbnail(file: File) {
+  if (file.size > MAX_THUMBNAIL_SOURCE_SIZE) {
+    throw new Error('La miniatura no puede superar 8 MB.')
+  }
+
+  const image = await loadImage(file)
+  const scale = Math.min(1, MAX_THUMBNAIL_DIMENSION / Math.max(image.width, image.height))
+  const width = Math.round(image.width * scale)
+  const height = Math.round(image.height * scale)
+  const canvas = document.createElement('canvas')
+  const context = canvas.getContext('2d')
+
+  if (!context) {
+    throw new Error('No se pudo optimizar la imagen.')
+  }
+
+  canvas.width = width
+  canvas.height = height
+  context.drawImage(image, 0, 0, width, height)
+
+  return canvas.toDataURL('image/webp', THUMBNAIL_QUALITY)
 }
 
 export default function AdminPage() {
@@ -31,6 +82,7 @@ export default function AdminPage() {
   const [podcasts, setPodcasts] = useState<Podcast[]>(defaultPodcasts)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [form, setForm] = useState<PodcastForm>(emptyForm)
+  const [thumbnailMessage, setThumbnailMessage] = useState('')
 
   const publishedCount = useMemo(
     () => podcasts.filter((podcast) => podcast.published).length,
@@ -43,7 +95,7 @@ export default function AdminPage() {
     if (!stored) return
 
     try {
-      setPodcasts(JSON.parse(stored) as Podcast[])
+      setPodcasts((JSON.parse(stored) as Podcast[]).map(normalizePodcast))
     } catch {
       setPodcasts(defaultPodcasts)
     }
@@ -59,6 +111,16 @@ export default function AdminPage() {
     setForm((current) => ({ ...current, [key]: value }))
   }
 
+  function updateLinkField(key: keyof PodcastLinks, value: string) {
+    setForm((current) => ({
+      ...current,
+      links: {
+        ...current.links,
+        [key]: value,
+      },
+    }))
+  }
+
   function resetForm() {
     setEditingId(null)
     setForm(emptyForm)
@@ -71,7 +133,13 @@ export default function AdminPage() {
       id: editingId ?? createId(),
       ...form,
       image: form.image || '/images/episode-1.png',
-      url: form.url || '#',
+      links: {
+        overcast: form.links.overcast.trim(),
+        apple: form.links.apple.trim(),
+        spotify: form.links.spotify.trim(),
+        amazon: form.links.amazon.trim(),
+        youtube: form.links.youtube.trim(),
+      },
     }
 
     const nextPodcasts = editingId
@@ -84,15 +152,17 @@ export default function AdminPage() {
 
   function editPodcast(podcast: Podcast) {
     setEditingId(podcast.id)
+    const normalizedPodcast = normalizePodcast(podcast)
+
     setForm({
-      title: podcast.title,
-      guest: podcast.guest,
-      duration: podcast.duration,
-      date: podcast.date,
-      image: podcast.image,
-      url: podcast.url,
-      description: podcast.description,
-      published: podcast.published,
+      title: normalizedPodcast.title,
+      guest: normalizedPodcast.guest,
+      duration: normalizedPodcast.duration,
+      date: normalizedPodcast.date,
+      image: normalizedPodcast.image,
+      links: normalizedPodcast.links,
+      description: normalizedPodcast.description,
+      published: normalizedPodcast.published,
     })
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
@@ -118,16 +188,22 @@ export default function AdminPage() {
     resetForm()
   }
 
-  function uploadThumbnail(event: ChangeEvent<HTMLInputElement>) {
+  async function uploadThumbnail(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0]
 
     if (!file) return
 
-    const reader = new FileReader()
-    reader.onload = () => {
-      updateField('image', String(reader.result))
+    setThumbnailMessage('')
+
+    try {
+      const resizedImage = await resizeThumbnail(file)
+      updateField('image', resizedImage)
+      setThumbnailMessage('Miniatura optimizada a WebP antes de guardarse.')
+    } catch (error) {
+      setThumbnailMessage(error instanceof Error ? error.message : 'No se pudo optimizar la miniatura.')
+    } finally {
+      event.target.value = ''
     }
-    reader.readAsDataURL(file)
   }
 
   async function logout() {
@@ -246,15 +322,56 @@ export default function AdminPage() {
                   />
                 </label>
               </div>
-              <label className="grid gap-2 text-sm font-medium">
-                Enlace de escucha
-                <input
-                  value={form.url}
-                  onChange={(event) => updateField('url', event.target.value)}
-                  placeholder="https://spotify.com/..."
-                  className="border border-primary/15 bg-background px-4 py-3 font-normal outline-none transition-colors focus:border-primary"
-                />
-              </label>
+              <div className="grid gap-4">
+                <p className="text-sm font-medium">Enlaces de escucha</p>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <label className="grid gap-2 text-sm font-medium">
+                    Overcast
+                    <input
+                      value={form.links.overcast}
+                      onChange={(event) => updateLinkField('overcast', event.target.value)}
+                      placeholder="https://overcast.fm/..."
+                      className="border border-primary/15 bg-background px-4 py-3 font-normal outline-none transition-colors focus:border-primary"
+                    />
+                  </label>
+                  <label className="grid gap-2 text-sm font-medium">
+                    Apple Podcast
+                    <input
+                      value={form.links.apple}
+                      onChange={(event) => updateLinkField('apple', event.target.value)}
+                      placeholder="https://podcasts.apple.com/..."
+                      className="border border-primary/15 bg-background px-4 py-3 font-normal outline-none transition-colors focus:border-primary"
+                    />
+                  </label>
+                  <label className="grid gap-2 text-sm font-medium">
+                    Spotify
+                    <input
+                      value={form.links.spotify}
+                      onChange={(event) => updateLinkField('spotify', event.target.value)}
+                      placeholder="https://open.spotify.com/..."
+                      className="border border-primary/15 bg-background px-4 py-3 font-normal outline-none transition-colors focus:border-primary"
+                    />
+                  </label>
+                  <label className="grid gap-2 text-sm font-medium">
+                    Amazon Music
+                    <input
+                      value={form.links.amazon}
+                      onChange={(event) => updateLinkField('amazon', event.target.value)}
+                      placeholder="https://music.amazon.com/..."
+                      className="border border-primary/15 bg-background px-4 py-3 font-normal outline-none transition-colors focus:border-primary"
+                    />
+                  </label>
+                  <label className="grid gap-2 text-sm font-medium">
+                    YouTube
+                    <input
+                      value={form.links.youtube}
+                      onChange={(event) => updateLinkField('youtube', event.target.value)}
+                      placeholder="https://youtube.com/..."
+                      className="border border-primary/15 bg-background px-4 py-3 font-normal outline-none transition-colors focus:border-primary"
+                    />
+                  </label>
+                </div>
+              </div>
               <label className="grid gap-2 text-sm font-medium">
                 Miniatura
                 <div className="grid gap-3 sm:grid-cols-[1fr_auto]">
@@ -270,6 +387,9 @@ export default function AdminPage() {
                     <input type="file" accept="image/*" onChange={uploadThumbnail} className="sr-only" />
                   </label>
                 </div>
+                {thumbnailMessage && (
+                  <p className="text-xs leading-relaxed text-muted-foreground">{thumbnailMessage}</p>
+                )}
               </label>
               <label className="grid gap-2 text-sm font-medium">
                 Texto del episodio
