@@ -48,76 +48,32 @@ for select
 using (is_published = true);
 
 drop policy if exists "Admins can manage podcasts" on public.podcasts;
-create policy "Admins can manage podcasts"
-on public.podcasts
-for all
-to authenticated
-using (true)
-with check (true);
+grant select on public.podcasts to anon, authenticated;
+grant select, insert, update, delete on public.podcasts to service_role;
 
-insert into public.podcasts
-  (
-    title,
-    guest,
-    duration,
-    published_at,
-    thumbnail_url,
-    overcast_url,
-    apple_podcast_url,
-    spotify_url,
-    amazon_music_url,
-    youtube_url,
-    description,
-    is_published,
-    sort_order
-  )
-values
-  (
-    'El arte de pensar despacio',
-    'Marta Ríos',
-    '1 h 42 min',
-    '2026-03-12',
-    '/images/episode-1.png',
-    '#',
-    '#',
-    '#',
-    '#',
-    '#',
-    'Una conversación sobre atención, profundidad y la posibilidad de recuperar un ritmo más humano para pensar.',
-    true,
-    10
-  ),
-  (
-    '¿Qué perdimos con la inmediatez?',
-    'Daniel Cortés',
-    '2 h 05 min',
-    '2026-02-26',
-    '/images/episode-2.png',
-    '#',
-    '#',
-    '#',
-    '#',
-    '#',
-    'Una mirada pausada a la velocidad contemporánea, sus promesas y todo lo que deja fuera.',
-    true,
-    20
-  ),
-  (
-    'La curiosidad como brújula',
-    'Lucía Ferrer',
-    '1 h 28 min',
-    '2026-02-12',
-    '/images/episode-3.png',
-    '#',
-    '#',
-    '#',
-    '#',
-    '#',
-    'Un episodio sobre preguntas fértiles, caminos laterales y formas de seguir aprendiendo.',
-    true,
-    30
-  )
-on conflict do nothing;
+-- El identificador fijo permite aplicar este archivo varias veces y conservar las ediciones.
+insert into public.podcasts (
+  id, title, guest, duration, thumbnail_url, apple_podcast_url, spotify_url,
+  amazon_music_url, youtube_url, description, is_published
+)
+select
+  '488271c7-a1ce-47b6-9171-0abf181dd36f'::uuid,
+  'Sin miedo al cambio, con curiosidad',
+  'Sergio Cerrillo',
+  '',
+  '/images/landing/featured.jpeg',
+  'https://podcasts.apple.com/es/podcast/el-chapuz%C3%B3n/id1674137467',
+  'https://open.spotify.com/show/3j3doMucHRbjN0Tur38XQl',
+  'https://music.amazon.es/podcasts/3538e3b5-1b7f-42db-8005-a379a4826c4c/el-chapuzn',
+  'https://www.youtube.com/@elchapuzonpodcast',
+  'Del código a la inteligencia artificial. Las decisiones que llevaron a Sergio a apostar por la IA y el vibe coding, y por qué no hace falta ser experto para empezar a aprovecharla.',
+  true
+where not exists (
+  select 1 from public.podcasts
+  where lower(title) = lower('Sin miedo al cambio, con curiosidad')
+    and lower(guest) = lower('Sergio Cerrillo')
+)
+on conflict (id) do nothing;
 
 insert into storage.buckets (id, name, public)
 values ('podcast-thumbnails', 'podcast-thumbnails', true)
@@ -130,23 +86,5 @@ for select
 using (bucket_id = 'podcast-thumbnails');
 
 drop policy if exists "Admins can upload podcast thumbnails" on storage.objects;
-create policy "Admins can upload podcast thumbnails"
-on storage.objects
-for insert
-to authenticated
-with check (bucket_id = 'podcast-thumbnails');
-
 drop policy if exists "Admins can update podcast thumbnails" on storage.objects;
-create policy "Admins can update podcast thumbnails"
-on storage.objects
-for update
-to authenticated
-using (bucket_id = 'podcast-thumbnails')
-with check (bucket_id = 'podcast-thumbnails');
-
 drop policy if exists "Admins can delete podcast thumbnails" on storage.objects;
-create policy "Admins can delete podcast thumbnails"
-on storage.objects
-for delete
-to authenticated
-using (bucket_id = 'podcast-thumbnails');

@@ -7,10 +7,8 @@ import { motion, useReducedMotion } from 'framer-motion'
 import { ArrowLeft, Edit3, Eye, EyeOff, ImagePlus, LogOut, Plus, Save, Trash2 } from 'lucide-react'
 import { BrandLogo } from '@/components/brand-logo'
 import {
-  PODCASTS_STORAGE_KEY,
-  defaultPodcasts,
   emptyPodcastLinks,
-  normalizePodcast,
+  formatPodcastDate,
   type Podcast,
   type PodcastLinks,
 } from '@/lib/podcasts'
@@ -32,8 +30,17 @@ const MAX_THUMBNAIL_SOURCE_SIZE = 8 * 1024 * 1024
 const MAX_THUMBNAIL_DIMENSION = 1200
 const THUMBNAIL_QUALITY = 0.78
 
-function createId() {
-  return `podcast-${Date.now()}`
+async function podcastsRequest<T>(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', id?: string, data?: object): Promise<T> {
+  const url = id ? `/api/admin/podcasts?id=${encodeURIComponent(id)}` : '/api/admin/podcasts'
+  const response = await fetch(url, {
+    method,
+    headers: data ? { 'Content-Type': 'application/json' } : undefined,
+    body: data ? JSON.stringify(data) : undefined,
+    cache: 'no-store',
+  })
+  const result = await response.json()
+  if (!response.ok) throw new Error(result.error ?? 'No se pudo completar la operación.')
+  return result
 }
 
 function loadImage(file: File) {
@@ -79,10 +86,13 @@ async function resizeThumbnail(file: File) {
 export default function AdminPage() {
   const router = useRouter()
   const reduceMotion = useReducedMotion()
-  const [podcasts, setPodcasts] = useState<Podcast[]>(defaultPodcasts)
+  const [podcasts, setPodcasts] = useState<Podcast[]>([])
   const [editingId, setEditingId] = useState<string | null>(null)
   const [form, setForm] = useState<PodcastForm>(emptyForm)
   const [thumbnailMessage, setThumbnailMessage] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
 
   const publishedCount = useMemo(
     () => podcasts.filter((podcast) => podcast.published).length,
@@ -90,21 +100,30 @@ export default function AdminPage() {
   )
 
   useEffect(() => {
-    const stored = window.localStorage.getItem(PODCASTS_STORAGE_KEY)
-
-    if (!stored) return
-
-    try {
-      setPodcasts((JSON.parse(stored) as Podcast[]).map(normalizePodcast))
-    } catch {
-      setPodcasts(defaultPodcasts)
-    }
+    let active = true
+    podcastsRequest<Podcast[]>('GET')
+      .then((items) => { if (active) setPodcasts(items) })
+      .catch(() => { if (active) setError('No se pudieron cargar los episodios de Supabase.') })
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
   }, [])
 
-  function persist(nextPodcasts: Podcast[]) {
-    setPodcasts(nextPodcasts)
-    window.localStorage.setItem(PODCASTS_STORAGE_KEY, JSON.stringify(nextPodcasts))
-    window.dispatchEvent(new Event('podcasts-updated'))
+  async function saveChange(change: () => Promise<unknown>, onSaved?: () => void) {
+    setSaving(true)
+    setError('')
+    try {
+      await change()
+      onSaved?.()
+      try {
+        setPodcasts(await podcastsRequest<Podcast[]>('GET'))
+      } catch {
+        setError('El cambio se guardó. Recarga la página para actualizar la lista.')
+      }
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'No se pudo guardar el cambio.')
+    } finally {
+      setSaving(false)
+    }
   }
 
   function updateField<K extends keyof PodcastForm>(key: K, value: PodcastForm[K]) {
@@ -124,68 +143,38 @@ export default function AdminPage() {
   function resetForm() {
     setEditingId(null)
     setForm(emptyForm)
+    setThumbnailMessage('')
   }
 
   function submitPodcast(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-
-    const podcast: Podcast = {
-      id: editingId ?? createId(),
-      ...form,
-      image: form.image || '/images/episode-1.png',
-      links: {
-        overcast: form.links.overcast.trim(),
-        apple: form.links.apple.trim(),
-        spotify: form.links.spotify.trim(),
-        amazon: form.links.amazon.trim(),
-        youtube: form.links.youtube.trim(),
-      },
-    }
-
-    const nextPodcasts = editingId
-      ? podcasts.map((item) => (item.id === editingId ? podcast : item))
-      : [podcast, ...podcasts]
-
-    persist(nextPodcasts)
-    resetForm()
+    if (saving) return
+    void saveChange(
+      () => podcastsRequest(editingId ? 'PATCH' : 'POST', editingId ?? undefined, form),
+      resetForm,
+    )
   }
 
   function editPodcast(podcast: Podcast) {
-    setEditingId(podcast.id)
-    const normalizedPodcast = normalizePodcast(podcast)
-
-    setForm({
-      title: normalizedPodcast.title,
-      guest: normalizedPodcast.guest,
-      duration: normalizedPodcast.duration,
-      date: normalizedPodcast.date,
-      image: normalizedPodcast.image,
-      links: normalizedPodcast.links,
-      description: normalizedPodcast.description,
-      published: normalizedPodcast.published,
-    })
+    const { id, ...fields } = podcast
+    setEditingId(id)
+    setForm(fields)
+    setThumbnailMessage('')
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
   function deletePodcast(id: string) {
-    persist(podcasts.filter((podcast) => podcast.id !== id))
-
-    if (editingId === id) {
-      resetForm()
-    }
+    if (!window.confirm('¿Eliminar este episodio de Supabase?')) return
+    void saveChange(() => podcastsRequest('DELETE', id), () => {
+      if (editingId === id) resetForm()
+    })
   }
 
-  function togglePublished(id: string) {
-    persist(
-      podcasts.map((podcast) =>
-        podcast.id === id ? { ...podcast, published: !podcast.published } : podcast,
-      ),
-    )
-  }
-
-  function restoreDefaults() {
-    persist(defaultPodcasts)
-    resetForm()
+  function togglePublished(podcast: Podcast) {
+    const published = !podcast.published
+    void saveChange(() => podcastsRequest('PATCH', podcast.id, { published }), () => {
+      if (editingId === podcast.id) updateField('published', published)
+    })
   }
 
   async function uploadThumbnail(event: ChangeEvent<HTMLInputElement>) {
@@ -257,6 +246,7 @@ export default function AdminPage() {
           </div>
         </motion.header>
 
+        {error && <p role="alert" className="mt-4 text-destructive">{error}</p>}
         <section className="grid gap-8 py-10 lg:grid-cols-[0.9fr_1.1fr]">
           <motion.form
             {...surfaceMotion(0.08)}
@@ -302,19 +292,18 @@ export default function AdminPage() {
               </label>
               <div className="grid gap-4 sm:grid-cols-2">
                 <label className="grid gap-2 text-sm font-medium">
-                  Fecha
+                  Fecha de publicación
                   <input
                     required
+                    type="date"
                     value={form.date}
                     onChange={(event) => updateField('date', event.target.value)}
-                    placeholder="12 de marzo de 2026"
                     className="border border-primary/15 bg-background px-4 py-3 font-normal outline-none transition-colors focus:border-primary"
                   />
                 </label>
                 <label className="grid gap-2 text-sm font-medium">
                   Duración
                   <input
-                    required
                     value={form.duration}
                     onChange={(event) => updateField('duration', event.target.value)}
                     placeholder="1 h 42 min"
@@ -414,14 +403,17 @@ export default function AdminPage() {
 
             <button
               type="submit"
+              disabled={loading || saving}
               className="mt-7 inline-flex w-full items-center justify-center gap-2 rounded-full bg-primary px-6 py-3.5 text-sm font-medium text-primary-foreground transition-colors hover:bg-accent"
             >
               {editingId ? <Save className="size-4" aria-hidden="true" /> : <Plus className="size-4" aria-hidden="true" />}
-              {editingId ? 'Guardar cambios' : 'Crear podcast'}
+              {saving ? 'Guardando…' : editingId ? 'Guardar cambios' : 'Crear podcast'}
             </button>
           </motion.form>
 
           <motion.div {...surfaceMotion(0.14)} className="space-y-4">
+            {loading && <p role="status">Cargando episodios…</p>}
+            {!loading && !error && !podcasts.length && <p>Todavía no hay episodios.</p>}
             {podcasts.map((podcast) => (
               <motion.article
                 key={podcast.id}
@@ -434,7 +426,7 @@ export default function AdminPage() {
                 </div>
                 <div>
                   <p className="text-xs font-medium uppercase tracking-[0.18em] text-muted-foreground">
-                    {podcast.date} · {podcast.duration}
+                    {[formatPodcastDate(podcast.date), podcast.duration].filter(Boolean).join(' · ')}
                   </p>
                   <h2 className="mt-2 font-serif text-2xl leading-tight">{podcast.title}</h2>
                   <p className="mt-1 text-sm text-muted-foreground">Con {podcast.guest}</p>
@@ -445,7 +437,8 @@ export default function AdminPage() {
                 <div className="flex items-center gap-2 md:flex-col md:items-end">
                   <button
                     type="button"
-                    onClick={() => togglePublished(podcast.id)}
+                    disabled={saving}
+                    onClick={() => togglePublished(podcast)}
                     className="inline-flex size-10 items-center justify-center rounded-full border border-primary/15 transition-colors hover:bg-secondary"
                     aria-label={podcast.published ? 'Ocultar podcast' : 'Publicar podcast'}
                     title={podcast.published ? 'Publicado' : 'Oculto'}
@@ -458,6 +451,7 @@ export default function AdminPage() {
                   </button>
                   <button
                     type="button"
+                    disabled={saving}
                     onClick={() => editPodcast(podcast)}
                     className="inline-flex size-10 items-center justify-center rounded-full border border-primary/15 transition-colors hover:bg-secondary"
                     aria-label="Editar podcast"
@@ -467,6 +461,7 @@ export default function AdminPage() {
                   </button>
                   <button
                     type="button"
+                    disabled={saving}
                     onClick={() => deletePodcast(podcast.id)}
                     className="inline-flex size-10 items-center justify-center rounded-full border border-primary/15 text-destructive transition-colors hover:bg-secondary"
                     aria-label="Eliminar podcast"
@@ -477,13 +472,6 @@ export default function AdminPage() {
                 </div>
               </motion.article>
             ))}
-            <button
-              type="button"
-              onClick={restoreDefaults}
-              className="rounded-full border border-primary/15 px-5 py-2.5 text-sm text-muted-foreground transition-colors hover:bg-secondary hover:text-primary"
-            >
-              Restaurar episodios de ejemplo
-            </button>
           </motion.div>
         </section>
       </div>

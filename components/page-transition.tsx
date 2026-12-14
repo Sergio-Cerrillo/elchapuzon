@@ -1,6 +1,7 @@
 'use client'
 
 import { motion, useReducedMotion } from 'framer-motion'
+import { usePathname } from 'next/navigation'
 import type { ReactNode } from 'react'
 
 type PageTransitionProps = {
@@ -9,6 +10,9 @@ type PageTransitionProps = {
 
 export function PageTransition({ children }: PageTransitionProps) {
   const reduceMotion = useReducedMotion()
+  const pathname = usePathname()
+
+  if (pathname === '/') return children
 
   return (
     <motion.div

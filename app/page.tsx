@@ -1,25 +1,30 @@
-import { SiteHeader } from '@/components/site-header'
-import { Hero } from '@/components/hero'
-import { About } from '@/components/about'
-import { Philosophy } from '@/components/philosophy'
-import { Episodes } from '@/components/episodes'
-import { Host } from '@/components/host'
-import { Cta } from '@/components/cta'
-import { SiteFooter } from '@/components/site-footer'
+import { Playfair_Display, Quattrocento } from 'next/font/google'
+import { Landing } from '@/components/landing'
+import { listPodcasts } from '@/lib/supabase-podcasts'
+import './landing.css'
 
-export default function Home() {
-  return (
-    <>
-      <SiteHeader />
-      <main>
-        <Hero />
-        <About />
-        <Philosophy />
-        <Episodes />
-        <Host />
-        <Cta />
-      </main>
-      <SiteFooter />
-    </>
-  )
+export const dynamic = 'force-dynamic'
+
+const display = Playfair_Display({
+  subsets: ['latin'],
+  weight: ['700', '900'],
+  style: ['normal', 'italic'],
+  variable: '--font-landing-display',
+})
+
+const text = Quattrocento({
+  subsets: ['latin'],
+  weight: ['400', '700'],
+  variable: '--font-landing-text',
+})
+
+export default async function Home() {
+  let episodes = null
+  try {
+    episodes = await listPodcasts()
+  } catch (error) {
+    console.error('Error al cargar los podcasts:', error instanceof Error ? error.message : 'Error desconocido')
+  }
+
+  return <div className={`${display.variable} ${text.variable}`}><Landing episodes={episodes} /></div>
 }
